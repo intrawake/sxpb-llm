@@ -44,6 +44,7 @@ def test_content_and_collision_safe_boundaries(content):
         ("py", None, None, "py"),
         ("text", "<", "notes.txt", "text < notes.txt"),
         ("sxpb", ">", "state.sxpb", "sxpb > state.sxpb"),
+        ("sxpb", ">>", "state.sxpb", "sxpb >> state.sxpb"),
         ("text", None, "dir/my é file.txt", "text dir/my é file.txt"),
     ],
 )

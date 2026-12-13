@@ -8,6 +8,7 @@ Merges the two complementary approaches from sxpb-game and subllminal:
    lines and grows them until a valid SxPB parse is found.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import re
 from typing import Any, cast
@@ -32,6 +33,50 @@ class SxpbParseResult:
 
     value: Any
     fixups: tuple[SxpbFixup, ...] = ()
+
+
+def _same_tree(left: Any, right: Any) -> bool:
+    # Ordinary equality treats messages as dicts, empty nests as arrays and True as 1.
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, Mapping):
+        return left.keys() == right.keys() and all(
+            _same_tree(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, Sequence) and not isinstance(left, str):
+        return len(left) == len(right) and all(
+            _same_tree(a, b) for a, b in zip(left, right)
+        )
+    return bool(left == right)
+
+
+def merge_sxpb(base: str, fragment: str) -> str:
+    """Apply an in-file edit fragment and return a standalone SxPB snapshot.
+
+    The caller owns authorization and revision selection. Neither input is
+    repaired. Only an array can change root kind, by accepting a named
+    entry while empty and becoming a manyof.
+    """
+    try:
+        root = sxpb.loads(base, precise=True)
+    except sxpb.SxpbParseError:
+        raise ValueError("The existing artifact is not valid SxPB.") from None
+    if not fragment.strip():
+        raise ValueError("Expected an SxPB edit fragment.")
+    try:
+        result = sxpb.loads(base + "\n" + fragment, precise=True)
+    except sxpb.SxpbParseError as error:
+        line = getattr(error, "line", 0) - base.count("\n") - 1
+        where = f" on fragment line {line}" if line > 0 else ""
+        raise sxpb.SxpbParseError(f"Invalid SxPB edit{where}: {error}") from error
+    if type(result) is not type(root) and not (
+        type(root) is sxpb.List and isinstance(result, sxpb.Many)
+    ):
+        raise ValueError("SxPB edits cannot change the root kind.")
+    text = sxpb.dumps(result)
+    if not _same_tree(result, sxpb.loads(text, precise=True)):
+        raise ValueError("Edited SxPB cannot round-trip.")
+    return text
 
 
 def parse_lenient_sxpb(source: str, *, precise: bool = False) -> SxpbParseResult:
@@ -130,7 +175,23 @@ def parse_sxpb_answer(response: str) -> str | None:
                 return str(answer).strip()
 
     # ── Strategy 2: bare (answer ...) line-growth ──────────────────────
-    lines = response.splitlines()
+    # Do not extract answers from edits, or join text on either side of one.
+    sections: list[list[str]] = [[]]
+    for block in blocks:
+        if block.operation == ">>":
+            sections.append([])
+        else:
+            sections[-1].extend(
+                (block.opening or "", block.content, block.closing or "")
+            )
+    for section in reversed(sections):
+        answer = _bare_answer("".join(section).splitlines())
+        if answer is not None:
+            return answer
+    return None
+
+
+def _bare_answer(lines: list[str]) -> str | None:
     candidate_indices = [
         i
         for i, line in enumerate(lines)

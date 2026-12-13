@@ -5,7 +5,7 @@ retrieval utilities.
 
 ## Markdown code blocks
 
-`parse_code_blocks(text)` extracts language, operation (`>` / `<`) and filename
+`parse_code_blocks(text)` extracts language, operation (`>` / `>>` / `<`) and filename
 fields from fenced blocks, with optional SxPB parsing. Content and original
 `opening` / `closing` fence lines are preserved exactly, including line endings.
 Unfenced operation-looking lines remain prose. The parser never adds or trims

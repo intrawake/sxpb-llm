@@ -27,11 +27,6 @@ class CodeBlockError(str, Enum):
     """Block is prose / non-code text between fenced blocks."""
 
 
-# Characters recognized as operation arrows in fence info strings.
-# "<" = read, ">" = write. Extend as new operations emerge.
-_OPERATION_CHARS = frozenset({"<", ">"})
-
-
 @dataclass
 class CodeBlock:
     """A code block (or prose) extracted from markdown text.
@@ -39,7 +34,7 @@ class CodeBlock:
     Attributes:
         language: The language tag, e.g. ``"sxpb"``, ``"python"``, ``"json"``.
             Empty string ``""`` for prose / non-code text between fenced blocks.
-        operation: The operation arrow if present, e.g. ``"<"``, ``">"``,
+        operation: The operation arrow if present, ``"<"``, ``">"``, ``">>"``,
             or ``None``.
         filepath: The file path if present, e.g. ``"/dev/stdout"``,
             ``"output.txt"``, or ``None``.
@@ -92,7 +87,7 @@ def parse_code_blocks(
         text: The markdown text to parse.
         parse_sxpb: If true, parse SxPB-looking blocks and store the result on
             ``CodeBlock.sxpb``. Parsing is attempted for ``sxpb`` and untagged
-            fenced blocks.
+            fenced blocks, except ``>>`` fragments that need a base.
         precise: Passed through to :func:`sxpb.loads` when ``parse_sxpb`` is true.
 
     Returns:
@@ -153,9 +148,9 @@ def parse_code_blocks(
         if rest:
             # Operation can be space-separated (``> /dev/stdout``) or
             # attached to the filepath (``>assistant_name.sxpb``).
-            if rest[0] in _OPERATION_CHARS:
-                operation = rest[0]
-                filepath = rest[1:].strip() or None
+            if rest[0] in "<>":
+                operation = ">>" if rest.startswith(">>") else rest[0]
+                filepath = rest[len(operation) :].strip() or None
             else:
                 filepath = rest
 
@@ -230,7 +225,7 @@ def _parse_sxpb_blocks(blocks: list[CodeBlock], *, precise: bool) -> None:
 
 def _should_parse_as_sxpb(block: CodeBlock) -> bool:
     """Return whether optional SxPB parsing should be attempted for a block."""
-    if block.error is CodeBlockError.NOT_FENCED:
+    if block.error is CodeBlockError.NOT_FENCED or block.operation == ">>":
         return False
     if block.language == "sxpb":
         return True
