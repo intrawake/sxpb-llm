@@ -76,6 +76,35 @@ def test_invalid_answer_keeps_both_sides_of_exchange(monkeypatch, answer):
     ]
 
 
+def test_systemone_preserves_conversation_and_keyed_answer(monkeypatch):
+    weights = {"ship": 0.9, "wait": 0.1}
+    answer = {"type": "choice", "choice": "ship", "probabilities": weights}
+    response = {"answers": {"next": answer}}
+
+    def serve(request, timeout):
+        assert request.full_url == URL + "/systemone"
+        body = json.loads(request.data)
+        assert body["state"] == {"messages": [{"role": "user", "content": "Ready"}]}
+        assert body["questions"]["next"]["criteria"] == {
+            "ship": "Release",
+            "wait": "wait",
+        }
+        return io.BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", serve)
+    result = call_choice_api(
+        "model",
+        "Ready",
+        "Next step?",
+        {"ship": "Release", "wait": None},
+        name="next",
+        api_url=URL,
+        systemone=True,
+    )
+    assert result.choice == "ship" and result.probabilities == weights
+    assert result.response == response
+
+
 def test_timeout_is_not_retried_or_mistaken_for_a_bad_answer(monkeypatch):
     calls = []
 

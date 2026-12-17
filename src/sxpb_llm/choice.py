@@ -1,4 +1,4 @@
-"""Single-question choices through an OpenAI-compatible Decisions endpoint."""
+"""Single-question choices through Decisions or System One."""
 
 import json
 import urllib.request
@@ -32,9 +32,12 @@ def call_choice_api(
     timeout: int | None = 0,
     api_key: str | None = None,
     name: str = "choice",
+    systemone: bool = False,
 ) -> ChoiceResult:
     """Ask once, with string values or a mapping from values to optional descriptions.
 
+    With systemone=True, send the context as a one-message conversation in
+    System One state. Otherwise send it as plain text to the Decisions API.
     Raises ValueError for invalid options and ChoiceAPIError for request or
     response failures. Missing probabilities produce an empty mapping.
     """
@@ -43,55 +46,77 @@ def call_choice_api(
     values = dict.fromkeys(choices) if isinstance(choices, list) else choices
     if len(values) != len(choices):
         raise ValueError("Choice values must be distinct")
-    options = []
     for value, description in values.items():
         if not isinstance(value, str) or not isinstance(description, (str, type(None))):
             raise ValueError(
                 "Choices require string values and optional string descriptions"
             )
-        option = {"value": value}
-        if description is not None:
-            option["description"] = description
-        options.append(option)
 
-    payload = {
-        "model": model,
-        "input": context,
-        "questions": [
-            {
-                "type": "choice",
-                "name": name,
-                "instructions": question,
-                "choices": options,
-            }
-        ],
-    }
+    if systemone:
+        endpoint = "systemone"
+        criteria = {v: v if desc is None else desc for v, desc in values.items()}
+        payload = {
+            "model": model,
+            "state": {"messages": [{"role": "user", "content": context}]},
+            "questions": {
+                name: {"type": "choice", "instructions": question, "criteria": criteria}
+            },
+        }
+    else:
+        endpoint = "decisions"
+        options = [
+            {"value": v} if desc is None else {"value": v, "description": desc}
+            for v, desc in values.items()
+        ]
+        payload = {
+            "model": model,
+            "input": context,
+            "questions": [
+                {
+                    "type": "choice",
+                    "name": name,
+                    "instructions": question,
+                    "choices": options,
+                }
+            ],
+        }
     base = (
-        api_url.rstrip("/").removesuffix("/chat/completions").removesuffix("/decisions")
+        api_url.rstrip("/")
+        .removesuffix("/chat/completions")
+        .removesuffix("/decisions")
+        .removesuffix("/systemone")
     )
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     request = urllib.request.Request(
-        f"{base}/decisions", data=json.dumps(payload).encode(), headers=headers
+        f"{base}/{endpoint}", data=json.dumps(payload).encode(), headers=headers
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout or None) as response:
             result = json.load(response)
     except (OSError, ValueError) as exc:
-        raise ChoiceAPIError(f"Decisions request failed: {exc}", payload) from exc
+        raise ChoiceAPIError(f"Choice request failed: {exc}", payload) from exc
 
     if not isinstance(result, dict):
-        raise ChoiceAPIError("Expected a Decisions response object", payload)
+        raise ChoiceAPIError("Expected a choice response object", payload)
     match result.get("answers"):
-        case [{"type": "choice", "name": key, "choice": str(choice)} as answer] if (
-            key == name and choice in values
-        ):
+        case dict() as answers if systemone and answers.keys() == {name}:
+            answer = answers[name]
+        case [{"name": key} as item] if not systemone and key == name:
+            answer = item
+        case _:
+            answer = None
+
+    match answer:
+        case {"type": "choice", "choice": str(choice)} if choice in values:
             entries = answer.get("probabilities", [])
         case _:
             raise ChoiceAPIError(
                 "Expected one answer selecting an offered choice", payload, result
             )
+    if systemone and isinstance(entries, dict):
+        entries = [{"value": v, "probability": p} for v, p in entries.items()]
 
     probabilities = {}
     if not isinstance(entries, list):
