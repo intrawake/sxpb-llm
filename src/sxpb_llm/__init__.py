@@ -9,6 +9,9 @@ from typing import Any
 
 _LAZY_ATTRS = {
     "call_api": ("sxpb_llm.api", "call_api"),
+    "call_choice_api": ("sxpb_llm.choice", "call_choice_api"),
+    "ChoiceResult": ("sxpb_llm.choice", "ChoiceResult"),
+    "ChoiceAPIError": ("sxpb_llm.choice", "ChoiceAPIError"),
     "async_call_api": ("sxpb_llm.async_api", "async_call_api"),
     "async_call_image_api": ("sxpb_llm.async_api", "async_call_image_api"),
     "CodeBlock": ("sxpb_llm.block_parse", "CodeBlock"),
